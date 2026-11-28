@@ -1,8 +1,8 @@
 #+title: markuplint.el
 #+author: Naoya Yamashita
 
-#+html: <p align="center"><img src="docs/assets/banner.png" alt="markuplint.el: Lint HTML files in Emacs with markuplint" width="880"></p>
-#+html: <p align="center"><strong>Lint HTML files in Emacs with markuplint</strong></p>
+#+html: <p align="center"><img src="docs/assets/banner.png" alt="markuplint.el: Planned markuplint frontend for Emacs, with only a stub so far" width="880"></p>
+#+html: <p align="center"><strong>Planned markuplint frontend for Emacs, with only a stub so far</strong></p>
 #+html: <p align="center"><a href="https://github.com/conao3/markuplint.el/actions/workflows/test.yml"><img src="https://github.com/conao3/markuplint.el/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/markuplint.el"><img src="https://img.shields.io/static/v1?label=elispore&message=markuplint.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/markuplint.el" alt="License"></a> <a href="markuplint.el"><img src="https://img.shields.io/badge/Emacs-26.1%2B-7F5AB6" alt="Emacs 26.1+"></a> <a href="https://github.com/conao3/markuplint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/markuplint.el?style=flat" alt="GitHub stars"></a></p>
 #+html: <p align="center"><a href="#overview">Overview</a> | <a href="#installation">Installation</a> | <a href="#setting-up-markuplint">Setup</a> | <a href="#contributing">Contributing</a> | <a href="#license">License</a></p>
 #+html: <h1>markuplint.el</h1>
