@@ -87,6 +87,49 @@
             (flymake-diagnostic-type diagnostic)
             (string-trim (flymake-diagnostic-text diagnostic))))))
 
+(defun markuplint-test--flymake-messages ()
+  "Run Flymake normally and return the diagnostic messages."
+  (flymake-start)
+  (let ((deadline (+ (float-time) 5)))
+    (while (and markuplint--flymake-process (< (float-time) deadline))
+      (accept-process-output nil 0.05))
+    (when markuplint--flymake-process
+      (error "Timed out waiting for Markuplint")))
+  (mapcar (lambda (diagnostic)
+            (string-trim (flymake-diagnostic-text diagnostic)))
+          (flymake-diagnostics)))
+
+(defun markuplint-test--flymake-recovery ()
+  "Check recovery from launch and CLI failures in one Flymake session."
+  (let* ((workdir (make-temp-file "markuplint-test-" t))
+         (file (expand-file-name "demo.html" workdir))
+         (markuplint-executable (expand-file-name "markuplint" workdir)))
+    (unwind-protect
+        (progn
+          (with-temp-file file (insert "<main>Demo</main>\n"))
+          (with-current-buffer (find-file-noselect file)
+            (unwind-protect
+                (progn
+                  (setq-local trusted-content (list (abbreviate-file-name file)))
+                  (setq-local flymake-diagnostic-functions '(markuplint-flymake))
+                  (flymake-mode 1)
+                  (let ((launch-failure (car (markuplint-test--flymake-messages))))
+                    (with-temp-file markuplint-executable
+                      (insert "#!/bin/sh\nprintf 'CLI failed' >&2\nexit 2\n"))
+                    (set-file-modes markuplint-executable #o700)
+                    (let ((cli-failure (markuplint-test--flymake-messages)))
+                      (with-temp-file markuplint-executable
+                        (insert "#!/bin/sh\nprintf '[]'\n"))
+                      (list (and launch-failure
+                                 (string-prefix-p "Markuplint check failed: "
+                                                  launch-failure))
+                            cli-failure
+                            (markuplint-test--flymake-messages)
+                            (flymake-disabled-backends)))))
+              (markuplint--flymake-stop)
+              (kill-buffer (current-buffer)))))
+      (delete-directory workdir t))))
+
 (cort-deftest markuplint-test-parse
   '((:equal (markuplint--parse markuplint-test--json)
             '((1 5 error "Duplicate attribute" "no-duplicate-attr")
@@ -122,5 +165,9 @@
 (cort-deftest markuplint-test-flymake-range
   '((:equal (markuplint-test--flymake-range)
             '(4 5 :error "Duplicate attribute [no-duplicate-attr]"))))
+
+(cort-deftest markuplint-test-flymake-recovery
+  '((:equal (markuplint-test--flymake-recovery)
+            '(t ("Markuplint check failed: CLI failed") nil nil))))
 
 ;;; markuplint-tests.el ends here

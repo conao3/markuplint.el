@@ -215,6 +215,16 @@ COLUMN counts UTF-16 code units, including one unit per tab."
   (markuplint--cancel markuplint--flymake-process)
   (setq markuplint--flymake-process nil))
 
+(defun markuplint--flymake-report (report violations &optional failure)
+  "Call Flymake's REPORT with VIOLATIONS or a diagnostic for FAILURE."
+  (funcall report
+           (mapcar #'markuplint--flymake-diagnostic
+                   (if failure
+                       (list (list 1 1 'error
+                                   (format "Markuplint check failed: %s" failure)
+                                   nil))
+                     violations))))
+
 (defun markuplint-flymake (report &rest _args)
   "Check the current buffer's saved file and call Flymake's REPORT."
   (markuplint--flymake-stop)
@@ -224,13 +234,9 @@ COLUMN counts UTF-16 code units, including one unit per tab."
                  (lambda (violations failure)
                    (setq markuplint--flymake-process nil)
                    (when flymake-mode
-                     (if failure
-                         (funcall report :panic :explanation failure)
-                       (funcall report
-                                (mapcar #'markuplint--flymake-diagnostic
-                                        violations))))))
+                     (markuplint--flymake-report report violations failure))))
                 (progn (funcall report nil) nil)))
-    (error (funcall report :panic :explanation (error-message-string err)))))
+    (error (markuplint--flymake-report report nil (error-message-string err)))))
 
 ;;;###autoload
 (defun markuplint-flymake-setup ()
