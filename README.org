@@ -1,100 +1,70 @@
 #+title: markuplint.el
 #+author: Naoya Yamashita
 
-#+html: <p align="center"><img src="docs/assets/banner.png" alt="markuplint.el: Planned markuplint frontend for Emacs, with only a stub so far" width="880"></p>
-#+html: <p align="center"><strong>Planned markuplint frontend for Emacs, with only a stub so far</strong></p>
+#+html: <p align="center"><strong>Markuplint diagnostics in Emacs</strong></p>
 #+html: <p align="center"><a href="https://github.com/conao3/markuplint.el/actions/workflows/test.yml"><img src="https://github.com/conao3/markuplint.el/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/markuplint.el"><img src="https://img.shields.io/static/v1?label=elispore&message=markuplint.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/markuplint.el" alt="License"></a> <a href="markuplint.el"><img src="https://img.shields.io/badge/Emacs-26.1%2B-7F5AB6" alt="Emacs 26.1+"></a> <a href="https://github.com/conao3/markuplint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/markuplint.el?style=flat" alt="GitHub stars"></a></p>
 #+html: <p align="center"><a href="#overview">Overview</a> | <a href="#installation">Installation</a> | <a href="#setting-up-markuplint">Setup</a> | <a href="#contributing">Contributing</a> | <a href="#license">License</a></p>
 #+html: <h1>markuplint.el</h1>
 
-An Emacs interface for [[https://markuplint.dev/][markuplint]], the modern HTML linter that helps you write better markup.
-
 * Overview
 
-[[https://github.com/conao3/markuplint.el][https://raw.githubusercontent.com/conao3/files/master/blob/markuplint.el/markuplint.gif]]
-
-markuplint.el provides Emacs integration with markuplint, enabling you to lint HTML files directly from your editor. It supports both Docker-based and local Node.js installations.
+markuplint.el displays [[https://markuplint.dev/][Markuplint]] diagnostics through Flymake or Flycheck.
+It checks saved local files so Markuplint can use the project's configuration,
+including rules matched against the original filename.
 
 * Requirements
 
 - Emacs 26.1 or later
-- markuplint (via Docker or npm)
+- The Markuplint CLI available in Emacs's =exec-path= (Markuplint 5.8
+  requires Node.js 24 or later)
+- Flycheck, if you choose the Flycheck integration
 
 * Installation
 
-** Using leaf.el
-
-#+begin_src emacs-lisp
-(leaf markuplint :ensure t)
-#+end_src
-
-** Using use-package
-
-#+begin_src emacs-lisp
-(use-package markuplint
-  :ensure t)
-#+end_src
+Put =markuplint.el= on Emacs's =load-path=. If your Emacs provides
+=M-x package-vc-install=, you can install it from
+[[https://github.com/conao3/markuplint.el]].
+Then load it with =(require 'markuplint)=.
 
 * Setting Up markuplint
 
-You need markuplint installed to use this package. Choose one of the following methods:
-
-** Option 1: Docker (Recommended for Quick Setup)
-
-Run markuplint via Docker without installing Node.js:
-
-#+begin_src shell
-docker run markuplint/markuplint yourfile.html
-#+end_src
-
-Set the executable preset in your Emacs configuration:
-
-#+begin_src emacs-lisp
-(setq markuplint-executable-preset 'docker)
-#+end_src
-
-** Option 2: Local npm Installation
-
-*** Installing Node.js
-
-If you don't have Node.js installed, you can use a version manager like nodenv:
-
-#+begin_src shell
-# Install nodenv via anyenv
-git clone https://github.com/anyenv/anyenv ~/.anyenv
-export PATH="$HOME/.anyenv/bin:$PATH"
-eval "$(anyenv init -)"
-anyenv install nodenv
-nodenv install 20.10.0
-nodenv global 20.10.0
-#+end_src
-
-*** Installing markuplint
-
-Global installation:
+Install Markuplint using npm:
 
 #+begin_src shell
 npm install -g markuplint
 #+end_src
 
-Or per-project installation:
-
-#+begin_src shell
-npm install --save-dev markuplint
-#+end_src
-
-*** Verifying the Installation
-
-#+begin_src shell
-npx markuplint --version
-npx markuplint yourfile.html
-#+end_src
-
-Set the executable preset:
+For an existing project-local npm installation, use =npx=:
 
 #+begin_src emacs-lisp
-(setq markuplint-executable-preset 'npx)
+(setq markuplint-executable "npx"
+      markuplint-arguments '("--no" "--" "markuplint"))
 #+end_src
+
+** Flymake
+
+#+begin_src emacs-lisp
+(add-hook 'mhtml-mode-hook #'markuplint-flymake-setup)
+(add-hook 'html-mode-hook #'markuplint-flymake-setup)
+#+end_src
+
+On Emacs 31.1, add your trusted project directory to =trusted-content=.
+Use =M-x flymake-show-buffer-diagnostics= to see the diagnostic list.
+
+[[file:docs/assets/flymake.png]]
+
+Flymake showing a duplicate attribute in sample HTML with the Modus Operandi theme.
+
+** Flycheck
+
+#+begin_src emacs-lisp
+(markuplint-flycheck-setup)
+(add-hook 'mhtml-mode-hook #'flycheck-mode)
+(add-hook 'html-mode-hook #'flycheck-mode)
+#+end_src
+
+The registered checker is =html-markuplint=. Use =M-x flycheck-list-errors=
+to see its diagnostic list.
 
 * Contributing
 
@@ -105,7 +75,7 @@ Contributions are welcome. Please feel free to submit issues and pull requests.
 Install keg for running tests:
 
 #+begin_src shell
-git clone https://github.com/conao3/keg ~/.keg
+git clone https://github.com/conao3/keg.el ~/.keg
 export PATH="$HOME/.keg/bin:$PATH"
 #+end_src
 
@@ -114,7 +84,7 @@ export PATH="$HOME/.keg/bin:$PATH"
 #+begin_src shell
 git checkout -b your-feature-branch
 # Make your changes
-make test
+make build lint test
 git commit -am "Description of changes"
 #+end_src
 
