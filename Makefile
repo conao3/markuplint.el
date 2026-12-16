@@ -27,20 +27,20 @@ help:
 	$(info ========)
 	$(info   - make clean    # Clean compiled files)
 	$(info )
-	$(info This Makefile required `keg`)
+	$(info Only make lint requires keg.)
 	$(info See https://github.com/$(REPO_USER)/$(REPO_NAME)#contribution)
 	$(info )
 
 ##############################
 
 build:
-	keg build
+	$(EMACS) -Q --batch -L . --eval '(setq byte-compile-error-on-warn t)' -f batch-byte-compile $(PACKAGE_NAME).el
 
 lint:
 	keg lint
 
 test: build
-	keg exec $(EMACS) --batch -l $(PACKAGE_NAME)-tests.el -f cort-test-run
+	$(EMACS) -Q --batch -L . -l $(PACKAGE_NAME)-tests.el -f ert-run-tests-batch-and-exit
 
 clean:
-	keg clean
+	rm -f $(PACKAGE_NAME).elc $(PACKAGE_NAME)-tests.elc

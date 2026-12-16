@@ -66,13 +66,38 @@ Flymake showing a duplicate attribute in sample HTML with the Modus Operandi the
 The registered checker is =html-markuplint=. Use =M-x flycheck-list-errors=
 to see its diagnostic list.
 
+** Diagnostic severity
+
+Both backends show errors, warnings, and informational findings by default.
+To show only warnings and errors, add:
+
+#+begin_src emacs-lisp
+(setq markuplint-minimum-severity 'warning)
+#+end_src
+
+Use ='error= for errors only or ='info= for all findings. Execution failures
+are still reported at every setting.
+
+** Files and coordinates
+
+Save the buffer before checking it. Unsaved changes, remote files, and files
+changed on disk since Emacs visited them are not checked. Markuplint runs
+from the file's directory and receives the filename without invoking a shell.
+Use UTF-8 source files so Markuplint and Emacs see the same text. Columns are
+translated from UTF-16 to Emacs character positions, including when the line
+contains tabs or emoji. Paths containing braces or a backslash are rejected
+because they cannot safely be passed through the CLI's glob handling.
+
 * Contributing
 
 Contributions are welcome. Please feel free to submit issues and pull requests.
 
 ** Development Setup
 
-Install keg for running tests:
+Run =make test= with Emacs and a POSIX shell. The tests use synthetic CLI
+output and do not need Node.js, Markuplint, Flycheck, or a network connection.
+
+Install keg if you also want to run =make lint=:
 
 #+begin_src shell
 git clone https://github.com/conao3/keg.el ~/.keg
@@ -84,7 +109,8 @@ export PATH="$HOME/.keg/bin:$PATH"
 #+begin_src shell
 git checkout -b your-feature-branch
 # Make your changes
-make build lint test
+make test
+make lint
 git commit -am "Description of changes"
 #+end_src
 

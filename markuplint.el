@@ -32,6 +32,7 @@
 
 (require 'flymake)
 (require 'json)
+(require 'seq)
 (require 'subr-x)
 
 (declare-function flycheck-define-generic-checker "ext:flycheck"
@@ -55,6 +56,28 @@ For example, use the list (\"--no\" \"--\" \"markuplint\") with npx
 to run an already installed project copy."
   :type '(repeat string))
 
+(defcustom markuplint-minimum-severity 'info
+  "Lowest severity of violations to display in Flymake and Flycheck.
+This does not hide failures to run Markuplint."
+  :type '(choice (const :tag "Info and above" info)
+                 (const :tag "Warning and above" warning)
+                 (const :tag "Errors only" error))
+  :safe (lambda (value) (memq value '(info warning error))))
+
+(defun markuplint--severity-rank (severity)
+  "Return the numeric rank of SEVERITY."
+  (pcase severity
+    ('error 2)
+    ('warning 1)
+    (_ 0)))
+
+(defun markuplint--filter-violations (violations)
+  "Keep VIOLATIONS at or above `markuplint-minimum-severity'."
+  (let ((minimum (markuplint--severity-rank markuplint-minimum-severity)))
+    (seq-filter (lambda (violation)
+                  (>= (markuplint--severity-rank (nth 2 violation)) minimum))
+                violations)))
+
 (defvar-local markuplint--flymake-process nil
   "Current Markuplint process for the Flymake backend.")
 
@@ -74,12 +97,16 @@ to run an already installed project copy."
     (let* ((json-array-type 'vector)
            (json-object-type 'alist)
            (json-key-type 'symbol)
+           (json-null nil)
+           (json-false :false)
            (violations (json-read)))
       (skip-chars-forward " \t\r\n")
       (unless (and (eobp) (vectorp violations) (not (stringp violations)))
         (error "Expected a Markuplint JSON array"))
       (mapcar
        (lambda (item)
+         (unless (consp item)
+           (error "Expected a Markuplint violation object"))
          (let ((line (alist-get 'line item))
                (column (alist-get 'col item))
                (severity (alist-get 'severity item))
@@ -107,7 +134,9 @@ to run an already installed project copy."
         (details (with-current-buffer stderr (string-trim (buffer-string)))))
     (condition-case err
         (progn
-          (unless (and (eq (process-status process) 'exit) (memq status '(0 1)))
+          (unless (eq (process-status process) 'exit)
+            (error "Markuplint did not exit normally (status %s)" status))
+          (unless (memq status '(0 1))
             (error "Markuplint exited with status %s" status))
           (let ((violations (markuplint--parse
                              (with-current-buffer output (buffer-string)))))
@@ -126,6 +155,7 @@ to run an already installed project copy."
   "Return non-nil when the current buffer matches a saved local file."
   (and (markuplint--local-file-p)
        (not (buffer-modified-p))
+       (file-regular-p buffer-file-name)
        (file-readable-p buffer-file-name)
        (verify-visited-file-modtime (current-buffer))))
 
@@ -134,7 +164,9 @@ to run an already installed project copy."
 Call CALLBACK with violations and an optional error message."
   (when (markuplint--saved-p)
     (let* ((source (current-buffer))
-           (file buffer-file-name)
+           (visited-file buffer-file-name)
+           (file (expand-file-name visited-file))
+           (file-argument (markuplint--file-argument file))
            (tick (buffer-chars-modified-tick))
            (default-directory (file-name-directory file))
            (output (generate-new-buffer " *markuplint stdout*"))
@@ -148,7 +180,7 @@ Call CALLBACK with violations and an optional error message."
            :connection-type 'pipe :noquery t :coding 'utf-8-unix
            :command (append (list markuplint-executable) markuplint-arguments
                             (list "--format" "JSON" "--no-color" "--problem-only"
-                                  (markuplint--file-argument file)))
+                                  file-argument))
            :sentinel
            (lambda (process _event)
              (when (memq (process-status process) '(exit signal failed))
@@ -156,13 +188,15 @@ Call CALLBACK with violations and an optional error message."
                    (when (and (not (process-get process 'markuplint-cancelled))
                               (buffer-live-p source))
                      (with-current-buffer source
-                       (if (and (equal buffer-file-name file)
+                       (if (and (equal buffer-file-name visited-file)
                                 (= tick (buffer-chars-modified-tick))
                                 (markuplint--saved-p))
                            (let (violations failure)
                              (condition-case result-error
-                                 (setq violations (markuplint--process-result
-                                                   process output stderr))
+                                 (setq violations
+                                       (markuplint--filter-violations
+                                        (markuplint--process-result
+                                         process output stderr)))
                                (error
                                 (setq failure (error-message-string result-error))))
                              (funcall callback violations failure))
@@ -183,7 +217,8 @@ Call CALLBACK with violations and an optional error message."
 
 (defun markuplint--column-position (line column)
   "Return the position at Markuplint's one-based LINE and COLUMN.
-COLUMN counts UTF-16 code units, including one unit per tab."
+COLUMN counts UTF-16 code units, including one unit per tab.
+Clamp past the end of a line or buffer and do not split surrogate pairs."
   (save-excursion
     (goto-char (point-min))
     (forward-line (1- line))
@@ -191,7 +226,8 @@ COLUMN counts UTF-16 code units, including one unit per tab."
           (remaining (1- column)))
       (while (and (> remaining 0) (< (point) end))
         (setq remaining (- remaining (if (> (char-after) #xffff) 2 1)))
-        (forward-char 1)))
+        (when (>= remaining 0)
+          (forward-char 1))))
     (point)))
 
 (defun markuplint--flymake-diagnostic (violation)
@@ -255,20 +291,27 @@ COLUMN counts UTF-16 code units, including one unit per tab."
         (widen)
         (goto-char (markuplint--column-position line column))
         (flycheck-error-new-at
-         line (1+ (- (point) (line-beginning-position))) severity message
+         (line-number-at-pos) (1+ (- (point) (line-beginning-position)))
+         severity message
          :checker checker :id rule)))))
 
 (defun markuplint--flycheck-start (checker callback)
   "Start Flycheck CHECKER and report results through CALLBACK."
-  (or (markuplint--start
-       (lambda (violations failure)
-         (if failure
-             (funcall callback 'errored failure)
-           (funcall callback 'finished
-                    (mapcar (apply-partially #'markuplint--flycheck-diagnostic
-                                             checker)
-                            violations)))))
-      (progn (funcall callback 'finished nil) nil)))
+  (let (failure)
+    (or (condition-case err
+            (markuplint--start
+             (lambda (violations run-failure)
+               (if run-failure
+                   (funcall callback 'errored run-failure)
+                 (funcall callback 'finished
+                          (mapcar (apply-partially
+                                   #'markuplint--flycheck-diagnostic checker)
+                                  violations)))))
+          (error (setq failure (error-message-string err)) nil))
+        (progn
+          (if failure (funcall callback 'errored failure)
+            (funcall callback 'finished nil))
+          nil))))
 
 (defun markuplint--flycheck-stop (_checker process)
   "Stop the Flycheck PROCESS."

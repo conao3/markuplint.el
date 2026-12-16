@@ -25,7 +25,8 @@
 
 ;;; Code:
 
-(require 'cort)
+(require 'cl-lib)
+(require 'ert)
 (require 'markuplint)
 
 (defconst markuplint-test--json
@@ -34,12 +35,15 @@
     {\"line\":2,\"col\":1,\"severity\":\"warning\",
      \"message\":\"Deprecated rule\",\"ruleId\":\"rule-deprecation\"}]")
 
-(defun markuplint-test--check (stdout stderr status &optional action)
-  "Run a stub with STDOUT, STDERR, STATUS and optional ACTION."
+(defun markuplint-test--check (stdout stderr status &optional action start)
+  "Run a stub with STDOUT, STDERR and STATUS.
+Call ACTION with the process immediately after launching it with START.
+START defaults to the shared runner."
   (let* ((workdir (make-temp-file "markuplint-test-" t))
-         (file (expand-file-name "-demo [test].html" workdir))
+         (file (expand-file-name "-試験 [test].html" workdir))
          (markuplint-executable (expand-file-name "markuplint" workdir))
          (markuplint-arguments '("wrapper-argument"))
+         (coding-system-for-write 'utf-8-unix)
          (process nil)
          (result 'pending))
     (unwind-protect
@@ -51,7 +55,7 @@
              "test \"$1\" = wrapper-argument && test \"$2\" = --format && "
              "test \"$3\" = JSON && test \"$4\" = --no-color && "
              "test \"$5\" = --problem-only && "
-             "test \"$6\" = \"$PWD/-demo [[]test[]].html\" || exit 8\n"
+             "test \"$6\" = \"$PWD/-試験 [[]test[]].html\" || exit 8\n"
              "printf '%s' " (shell-quote-argument stdout) "\n"
              "printf '%s' " (shell-quote-argument stderr) " >&2\n"
              (format "exit %d\n" status)))
@@ -60,9 +64,9 @@
             (unwind-protect
                 (let ((deadline (+ (float-time) 5)))
                   (setq process
-                        (markuplint--start
-                         (lambda (violations failure)
-                           (setq result (list violations failure)))))
+                        (funcall (or start #'markuplint--start)
+                                 (lambda (&rest args) (setq result args))))
+                  (should (processp process))
                   (when action (funcall action process))
                   (while (and (eq result 'pending)
                               (not (process-get process 'markuplint-cancelled))
@@ -130,44 +134,155 @@
               (kill-buffer (current-buffer)))))
       (delete-directory workdir t))))
 
-(cort-deftest markuplint-test-parse
-  '((:equal (markuplint--parse markuplint-test--json)
-            '((1 5 error "Duplicate attribute" "no-duplicate-attr")
-              (2 1 warning "Deprecated rule" "rule-deprecation")))
-    (:equal (markuplint--parse " []\n") nil)
-    (:equal (condition-case nil (markuplint--parse "{}") (error 'invalid))
-            'invalid)
-    (:equal (condition-case nil (markuplint--parse "[]\n[]") (error 'invalid))
-            'invalid)))
+(ert-deftest markuplint-test-parse ()
+  (should (equal (markuplint--parse markuplint-test--json)
+                 '((1 5 error "Duplicate attribute" "no-duplicate-attr")
+                   (2 1 warning "Deprecated rule" "rule-deprecation"))))
+  (should-not (markuplint--parse " []\n"))
+  (dolist (invalid '("{}" "[]\n[]" "[null]" "[42]" "[[]]"
+                     "[{\"line\":0,\"col\":1,\"severity\":\"error\",\"message\":\"x\"}]"
+                     "[{\"line\":1,\"col\":1,\"severity\":\"fatal\",\"message\":\"x\"}]"))
+    (should-error (markuplint--parse invalid))))
 
-(cort-deftest markuplint-test-file-argument
-  '((:equal (condition-case nil
-                (markuplint--file-argument "/tmp/{a,b}.html")
-              (user-error 'unrepresentable))
-            'unrepresentable)))
+(ert-deftest markuplint-test-parse-null-rule ()
+  (let ((json-null :custom-null)
+        (json-false nil)
+        (fixture "[{\"line\":2,\"col\":1,\"severity\":\"info\",
+                     \"message\":\"試験 😀\",\"ruleId\":%s}]"))
+    (should (equal (markuplint--parse (format fixture "null"))
+                   '((2 1 info "試験 😀" nil))))
+    (should-error (markuplint--parse (format fixture "false")))))
 
-(cort-deftest markuplint-test-process
-  '((:equal (markuplint-test--check markuplint-test--json "CLI notice" 1)
-            '(((1 5 error "Duplicate attribute" "no-duplicate-attr")
-               (2 1 warning "Deprecated rule" "rule-deprecation")) nil))
-    (:equal (markuplint-test--check "[]" "" 0) '(nil nil))
-    (:equal (markuplint-test--check "" "Invalid configuration" 1)
-            '(nil "Invalid configuration"))
-    (:equal (markuplint-test--check "[]" "" 1)
-            '(nil "Markuplint exited with status 1 without violations"))
-    (:equal (markuplint-test--check markuplint-test--json "" 1
-                                   (lambda (_) (insert "edit")))
-            '(nil nil))
-    (:equal (markuplint-test--check markuplint-test--json "" 1
-                                   #'markuplint--cancel)
-            'pending)))
+(ert-deftest markuplint-test-file-argument ()
+  (should (equal (markuplint--file-argument "/tmp/-試験 [a]*.html")
+                 "/tmp/-試験 [[]a[]][*].html"))
+  (should-error (markuplint--file-argument "/tmp/{a,b}.html")
+                :type 'user-error)
+  (should-error (markuplint--file-argument "/tmp/a\\b.html")
+                :type 'user-error))
 
-(cort-deftest markuplint-test-flymake-range
-  '((:equal (markuplint-test--flymake-range)
-            '(4 5 :error "Duplicate attribute [no-duplicate-attr]"))))
+(ert-deftest markuplint-test-process-success ()
+  (should (equal (markuplint-test--check markuplint-test--json "CLI notice" 1)
+                 '(((1 5 error "Duplicate attribute" "no-duplicate-attr")
+                    (2 1 warning "Deprecated rule" "rule-deprecation"))
+                   nil)))
+  (should (equal (markuplint-test--check "[]" "" 0) '(nil nil)))
+  (should (equal (markuplint-test--check
+                  "[{\"line\":1,\"col\":1,\"severity\":\"info\",\"message\":\"試験 😀\"}]"
+                  "" 0)
+                 '(((1 1 info "試験 😀" nil)) nil))))
 
-(cort-deftest markuplint-test-flymake-recovery
-  '((:equal (markuplint-test--flymake-recovery)
-            '(t ("Markuplint check failed: CLI failed") nil nil))))
+(ert-deftest markuplint-test-process-failure ()
+  (should (equal (markuplint-test--check "" "設定エラー 😀" 1)
+                 '(nil "設定エラー 😀")))
+  (should (equal (markuplint-test--check markuplint-test--json "" 2)
+                 '(nil "Markuplint exited with status 2")))
+  (should (equal (markuplint-test--check "[]" "" 1)
+                 '(nil "Markuplint exited with status 1 without violations"))))
+
+(ert-deftest markuplint-test-process-discards-stale-results ()
+  (should (equal (markuplint-test--check markuplint-test--json "" 1
+                                        (lambda (_) (insert "edit")))
+                 '(nil nil)))
+  (should (equal (markuplint-test--check
+                  markuplint-test--json "" 1
+                  (lambda (_)
+                    (set-file-times buffer-file-name
+                                    (time-subtract (current-time) 60))))
+                 '(nil nil))))
+
+(ert-deftest markuplint-test-process-cancellation ()
+  (should (eq (markuplint-test--check markuplint-test--json "" 1
+                                     #'markuplint--cancel)
+              'pending)))
+
+(ert-deftest markuplint-test-minimum-severity ()
+  (let ((markuplint-minimum-severity 'error))
+    (should (equal (markuplint-test--check markuplint-test--json "" 1)
+                   '(((1 5 error "Duplicate attribute" "no-duplicate-attr"))
+                     nil)))
+    ;; A real finding that is hidden must not become an execution error.
+    (should (equal (markuplint-test--check
+                    "[{\"line\":1,\"col\":1,\"severity\":\"warning\",\"message\":\"x\"}]"
+                    "" 1)
+                   '(nil nil)))
+    (should (equal (markuplint-test--check "[]" "Config failed" 2)
+                   '(nil "Config failed"))))
+  (let ((markuplint-minimum-severity 'warning))
+    (should (equal (markuplint--filter-violations
+                    '((1 1 info "x" nil) (1 2 warning "y" nil)
+                      (1 3 error "z" nil) (1 4 info "w" nil)))
+                   '((1 2 warning "y" nil) (1 3 error "z" nil))))))
+
+(ert-deftest markuplint-test-flymake-range ()
+  (should (equal (markuplint-test--flymake-range)
+                 '(4 5 :error "Duplicate attribute [no-duplicate-attr]"))))
+
+(ert-deftest markuplint-test-column-unit-conversion ()
+  (with-temp-buffer
+    (insert "\t😀<img>\nlast")
+    (should (= (markuplint--column-position 1 2) 2))
+    (should (= (markuplint--column-position 1 3) 2))
+    (should (= (markuplint--column-position 1 4) 3))
+    (should (= (markuplint--column-position 2 100) (point-max)))
+    (should (= (markuplint--column-position 9 1) (point-max)))))
+
+(ert-deftest markuplint-test-flymake-recovery ()
+  (should (equal (markuplint-test--flymake-recovery)
+                 '(t ("Markuplint check failed: CLI failed") nil nil))))
+
+(ert-deftest markuplint-test-flycheck-result-and-location ()
+  ;; Flycheck is optional; exercise our adapter at its documented API.
+  (cl-letf (((symbol-function 'flycheck-error-new-at) #'list))
+    (should (equal (markuplint-test--check
+                    markuplint-test--json "" 1 nil
+                    (apply-partially #'markuplint--flycheck-start 'html-markuplint))
+                   '(finished
+                     ((1 4 error "Duplicate attribute" :checker html-markuplint
+                         :id "no-duplicate-attr")
+                      (2 1 warning "Deprecated rule" :checker html-markuplint
+                         :id "rule-deprecation")))))
+    (with-temp-buffer
+      (insert "first\nlast")
+      (narrow-to-region 7 (point-max))
+      (should (equal (markuplint--flycheck-diagnostic
+                      'html-markuplint '(9 100 warning "x" nil))
+                     '(2 5 warning "x" :checker html-markuplint :id nil))))))
+
+(ert-deftest markuplint-test-flycheck-failure ()
+  (should (equal (markuplint-test--check
+                  "[]" "CLI failed" 2 nil
+                  (apply-partially #'markuplint--flycheck-start 'html-markuplint))
+                 '(errored "CLI failed"))))
+
+(ert-deftest markuplint-test-flycheck-launch-failure ()
+  (let ((file (make-temp-file "markuplint-test-" nil ".html"))
+        (result 'pending)
+        (buffers (buffer-list)))
+    (unwind-protect
+        (with-current-buffer (find-file-noselect file)
+          (unwind-protect
+              ;; Older Emacs releases instead report a missing executable
+              ;; asynchronously; inject a synchronous launcher error here.
+              (cl-letf (((symbol-function 'make-process)
+                         (lambda (&rest _args) (error "Launcher failed"))))
+                (should-not (markuplint--flycheck-start
+                             'html-markuplint (lambda (&rest args)
+                                                (setq result args))))
+                (should (equal result '(errored "Launcher failed"))))
+            (kill-buffer (current-buffer))))
+      (delete-file file))
+    (dolist (buffer (cl-set-difference (buffer-list) buffers))
+      (should-not (string-prefix-p " *markuplint " (buffer-name buffer))))))
+
+(ert-deftest markuplint-test-skip-nonregular-files ()
+  (let ((directory (make-temp-file "markuplint-test-" t)))
+    (unwind-protect
+        (with-temp-buffer
+          (setq buffer-file-name directory)
+          (should-not (markuplint--start #'ignore)))
+      (delete-directory directory))))
+
+(provide 'markuplint-tests)
 
 ;;; markuplint-tests.el ends here
