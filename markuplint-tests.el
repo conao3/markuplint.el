@@ -37,6 +37,7 @@
 
 (defun markuplint-test--check (stdout stderr status &optional action start)
   "Run a stub with STDOUT, STDERR and STATUS.
+If STATUS is nil, wait for input instead of exiting.
 Call ACTION with the process immediately after launching it with START.
 START defaults to the shared runner."
   (let* ((workdir (make-temp-file "markuplint-test-" t))
@@ -58,7 +59,7 @@ START defaults to the shared runner."
              "test \"$6\" = \"$PWD/-試験 [[]test[]].html\" || exit 8\n"
              "printf '%s' " (shell-quote-argument stdout) "\n"
              "printf '%s' " (shell-quote-argument stderr) " >&2\n"
-             (format "exit %d\n" status)))
+             (if status (format "exit %d\n" status) "read input\n")))
           (set-file-modes markuplint-executable #o700)
           (with-current-buffer (find-file-noselect file)
             (unwind-protect
@@ -192,9 +193,17 @@ START defaults to the shared runner."
                  '(nil nil))))
 
 (ert-deftest markuplint-test-process-cancellation ()
-  (should (eq (markuplint-test--check markuplint-test--json "" 1
-                                     #'markuplint--cancel)
-              'pending)))
+  (should
+   (eq (markuplint-test--check
+        "" "" nil
+        (lambda (process)
+          (let ((output (process-buffer process)))
+            (should (process-live-p process))
+            (should (buffer-live-p output))
+            (markuplint--cancel process)
+            (should-not (process-live-p process))
+            (should-not (buffer-live-p output)))))
+       'pending)))
 
 (ert-deftest markuplint-test-minimum-severity ()
   (let ((markuplint-minimum-severity 'error))

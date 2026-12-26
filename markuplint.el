@@ -101,7 +101,7 @@ This does not hide failures to run Markuplint."
            (json-false :false)
            (violations (json-read)))
       (skip-chars-forward " \t\r\n")
-      (unless (and (eobp) (vectorp violations) (not (stringp violations)))
+      (unless (and (eobp) (vectorp violations))
         (error "Expected a Markuplint JSON array"))
       (mapcar
        (lambda (item)
@@ -222,12 +222,18 @@ Clamp past the end of a line or buffer and do not split surrogate pairs."
   (save-excursion
     (goto-char (point-min))
     (forward-line (1- line))
-    (let ((end (line-end-position))
-          (remaining (1- column)))
-      (while (and (> remaining 0) (< (point) end))
-        (setq remaining (- remaining (if (> (char-after) #xffff) 2 1)))
-        (when (>= remaining 0)
-          (forward-char 1))))
+    (let* ((start (point))
+           (end (line-end-position))
+           (remaining (1- column))
+           (target (+ start (min remaining (- end start)))))
+      ;; Each BMP character occupies exactly one UTF-16 unit.
+      (skip-chars-forward "\000-\uffff" target)
+      (unless (= (point) target)
+        (goto-char start)
+        (while (and (> remaining 0) (< (point) end))
+          (setq remaining (- remaining (if (> (char-after) #xffff) 2 1)))
+          (when (>= remaining 0)
+            (forward-char 1)))))
     (point)))
 
 (defun markuplint--flymake-diagnostic (violation)
