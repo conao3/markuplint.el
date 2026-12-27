@@ -1,125 +1,84 @@
 #+title: markuplint.el
-#+author: Naoya Yamashita
+#+author: conao3
 
+#+html: <p align="center"><img src="docs/assets/banner.png" alt="markuplint.el: Markuplint diagnostics in Emacs" width="880"></p>
 #+html: <p align="center"><strong>Markuplint diagnostics in Emacs</strong></p>
 #+html: <p align="center"><a href="https://github.com/conao3/markuplint.el/actions/workflows/test.yml"><img src="https://github.com/conao3/markuplint.el/actions/workflows/test.yml/badge.svg?branch=master" alt="CI"></a> <a href="https://elispore.conao3.com/?q=repo:conao3/markuplint.el"><img src="https://img.shields.io/static/v1?label=elispore&message=markuplint.el&color=c96442" alt="Elispore"></a> <a href="LICENSE"><img src="https://img.shields.io/github/license/conao3/markuplint.el" alt="License"></a> <a href="markuplint.el"><img src="https://img.shields.io/badge/Emacs-26.1%2B-7F5AB6" alt="Emacs 26.1+"></a> <a href="https://github.com/conao3/markuplint.el/stargazers"><img src="https://img.shields.io/github/stars/conao3/markuplint.el?style=flat" alt="GitHub stars"></a></p>
-#+html: <p align="center"><a href="#overview">Overview</a> | <a href="#installation">Installation</a> | <a href="#setting-up-markuplint">Setup</a> | <a href="#contributing">Contributing</a> | <a href="#license">License</a></p>
+#+html: <p align="center"><a href="#installation">Installation</a> | <a href="#usage">Usage</a> | <a href="#configuration">Configuration</a> | <a href="#license">License</a></p>
 #+html: <h1>markuplint.el</h1>
 
-* Overview
+Running [[https://markuplint.dev/][Markuplint]] from a terminal breaks your editing flow when working on HTML and template files. =markuplint.el= integrates Markuplint diagnostics directly into Emacs through Flymake or Flycheck while preserving project =.markuplintrc= filename matching.
 
-markuplint.el displays [[https://markuplint.dev/][Markuplint]] diagnostics through Flymake or Flycheck.
-It checks saved local files so Markuplint can use the project's configuration,
-including rules matched against the original filename.
-
-* Requirements
-
-- Emacs 26.1 or later
-- The Markuplint CLI available in Emacs's =exec-path= (Markuplint 5.8
-  requires Node.js 24 or later)
-- Flycheck, if you choose the Flycheck integration
+#+html: <p align="center"><img src="docs/assets/flymake.png" alt="Markuplint diagnostics shown in Emacs with Flymake" width="760"></p>
 
 * Installation
 
-Put =markuplint.el= on Emacs's =load-path=. If your Emacs provides
-=M-x package-vc-install=, you can install it from
-[[https://github.com/conao3/markuplint.el]].
-Then load it with =(require 'markuplint)=.
+=markuplint= (v0.0.1) requires Emacs 26.1+ and the Markuplint CLI available on =exec-path= (Markuplint 5.8 requires Node.js 24+). Install directly from GitHub.
 
-* Setting Up markuplint
-
-Install Markuplint using npm:
-
-#+begin_src shell
-npm install -g markuplint
-#+end_src
-
-For an existing project-local npm installation, use =npx=:
+With Emacs 29+ =package-vc-install=:
 
 #+begin_src emacs-lisp
-(setq markuplint-executable "npx"
-      markuplint-arguments '("--no" "--" "markuplint"))
+(package-vc-install "https://github.com/conao3/markuplint.el")
 #+end_src
 
-** Flymake
+With a manual checkout:
 
 #+begin_src emacs-lisp
-(add-hook 'mhtml-mode-hook #'markuplint-flymake-setup)
-(add-hook 'html-mode-hook #'markuplint-flymake-setup)
+(add-to-list 'load-path "/path/to/markuplint.el")
+(require 'markuplint)
 #+end_src
 
-On Emacs 31.1, add your trusted project directory to =trusted-content=.
-Use =M-x flymake-show-buffer-diagnostics= to see the diagnostic list.
+* Usage
 
-[[file:docs/assets/flymake.png]]
+** With Flymake
 
-Flymake showing a duplicate attribute in sample HTML with the Modus Operandi theme.
-
-** Flycheck
+Add =markuplint-flymake-setup= to your HTML mode hooks:
 
 #+begin_src emacs-lisp
-(markuplint-flycheck-setup)
-(add-hook 'mhtml-mode-hook #'flycheck-mode)
-(add-hook 'html-mode-hook #'flycheck-mode)
+(leaf markuplint
+  :vc (:url "https://github.com/conao3/markuplint.el")
+  :hook
+  (html-mode-hook . markuplint-flymake-setup)
+  (mhtml-mode-hook . markuplint-flymake-setup))
 #+end_src
 
-The registered checker is =html-markuplint=. Use =M-x flycheck-list-errors=
-to see its diagnostic list.
+** With Flycheck
 
-** Diagnostic severity
-
-Both backends show errors, warnings, and informational findings by default.
-To show only warnings and errors, add:
+Call =(markuplint-flycheck-setup)= once to register the =html-markuplint= Flycheck checker:
 
 #+begin_src emacs-lisp
-(setq markuplint-minimum-severity 'warning)
+(leaf markuplint
+  :vc (:url "https://github.com/conao3/markuplint.el")
+  :after flycheck
+  :config
+  (markuplint-flycheck-setup))
 #+end_src
 
-Use ='error= for errors only or ='info= for all findings. Execution failures
-are still reported at every setting.
+** Behavior
 
-** Files and coordinates
+- Runs Markuplint against saved local files so project =.markuplintrc= rules resolve against the real filename.
+- Skips remote files, unsaved buffers, and buffers whose on-disk contents differ from the current buffer.
+- Supports both Flymake and Flycheck from the same package.
 
-Save the buffer before checking it. Unsaved changes, remote files, and files
-changed on disk since Emacs visited them are not checked. Markuplint runs
-from the file's directory and receives the filename without invoking a shell.
-Use UTF-8 source files so Markuplint and Emacs see the same text. Columns are
-translated from UTF-16 to Emacs character positions, including when the line
-contains tabs or emoji. Paths containing braces or a backslash are rejected
-because they cannot safely be passed through the CLI's glob handling.
+* Configuration
 
-* Contributing
+Use =npx= or a project-local binary by customizing =markuplint-executable= and =markuplint-arguments=:
 
-Contributions are welcome. Please feel free to submit issues and pull requests.
-
-** Development Setup
-
-Run =make test= with Emacs and a POSIX shell. The tests use synthetic CLI
-output and do not need Node.js, Markuplint, Flycheck, or a network connection.
-
-Install keg if you also want to run =make lint=:
-
-#+begin_src shell
-git clone https://github.com/conao3/keg.el ~/.keg
-export PATH="$HOME/.keg/bin:$PATH"
+#+begin_src emacs-lisp
+(leaf markuplint
+  :vc (:url "https://github.com/conao3/markuplint.el")
+  :custom
+  (markuplint-executable . "npx")
+  (markuplint-arguments . '("--no" "--" "markuplint"))
+  (markuplint-minimum-severity . 'warning))
 #+end_src
 
-** Workflow
-
-#+begin_src shell
-git checkout -b your-feature-branch
-# Make your changes
-make test
-make lint
-git commit -am "Description of changes"
-#+end_src
-
-Then open a pull request on GitHub.
+| Variable | Description |
+| --- | --- |
+| =markuplint-executable= | Executable name or path used to invoke Markuplint (for example, ="markuplint"= or ="npx"=). |
+| =markuplint-arguments= | Extra CLI arguments passed before the target file (for example, ='("--no" "--" "markuplint")= for =npx=). |
+| =markuplint-minimum-severity= | Minimum diagnostic severity to display: =info=, =warning=, or =error=. |
 
 * License
 
-GPLv3. See [[https://github.com/conao3/markuplint.el/blob/master/LICENSE][LICENSE]] for details.
-
-* Author
-
-Naoya Yamashita ([[https://github.com/conao3][conao3]])
+Licensed under the [[file:LICENSE][GPL-3.0]] license.
